@@ -45,6 +45,30 @@ class PhoneSignInTest extends TestCase
             ->assertOk()->assertJson(['needs_name' => false, 'user' => ['name' => 'Asha Juma']]);
     }
 
+    public function test_fixed_test_code_signs_in_both_apps_without_sms(): void
+    {
+        config(['ride.otp.test_code' => '123456']);
+
+        foreach (['rider' => '0712345678', 'driver' => '0754000111'] as $app => $phone) {
+            // more requests than the hourly limit: nothing is paid for in test mode
+            for ($i = 0; $i < 7; $i++) {
+                $this->travel(61)->seconds();
+                $this->postJson('/api/v1/auth/otp/request', ['phone' => $phone, 'app' => $app])->assertOk();
+            }
+            $this->postJson('/api/v1/auth/otp/verify', ['phone' => $phone, 'code' => '654321', 'app' => $app])->assertStatus(422);
+            $this->postJson('/api/v1/auth/otp/verify', ['phone' => $phone, 'code' => '123456', 'app' => $app])
+                ->assertOk()->assertJsonPath('app', $app);
+        }
+        $this->assertSame([], $this->sms->sent);
+    }
+
+    public function test_a_malformed_test_code_is_ignored(): void
+    {
+        config(['ride.otp.test_code' => '123']);
+        $this->postJson('/api/v1/auth/otp/request', ['phone' => '0712345678', 'app' => 'rider'])->assertOk();
+        $this->assertCount(1, $this->sms->sent);
+    }
+
     public function test_wrong_code_is_refused_and_burnt_after_five_tries(): void
     {
         $this->postJson('/api/v1/auth/otp/request', ['phone' => '0712345678', 'app' => 'rider'])->assertOk();

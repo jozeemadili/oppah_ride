@@ -8,6 +8,9 @@ return [
         'max_attempts' => 5,         // wrong codes before the code is burnt
         'resend_after_seconds' => 60,
         'max_per_hour' => 5,         // codes per phone per hour
+        // Testing without paid SMS: when set (e.g. 123456) every phone gets this code and no SMS is sent.
+        // Leave empty in real production.
+        'test_code' => env('OTP_TEST_CODE'),
     ],
 
     // Place search, addresses and driving routes.

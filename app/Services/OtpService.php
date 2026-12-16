@@ -23,13 +23,14 @@ class OtpService
                 'phone' => "Wait {$wait} seconds before asking for a new code. / Subiri sekunde {$wait} kabla ya kuomba namba mpya.",
             ]);
         }
-        if (OtpCode::where('phone', $phone)->where('created_at', '>', now()->subHour())->count() >= $cfg['max_per_hour']) {
+        $test = self::testCode();
+        if (! $test && OtpCode::where('phone', $phone)->where('created_at', '>', now()->subHour())->count() >= $cfg['max_per_hour']) {
             throw ValidationException::withMessages([
                 'phone' => 'Too many codes for this number. Try again in an hour. / Umeomba namba nyingi mno. Jaribu tena baada ya saa moja.',
             ]);
         }
 
-        $code = str_pad((string) random_int(0, 10 ** $cfg['length'] - 1), $cfg['length'], '0', STR_PAD_LEFT);
+        $code = $test ?? str_pad((string) random_int(0, 10 ** $cfg['length'] - 1), $cfg['length'], '0', STR_PAD_LEFT);
 
         // Only the newest code works.
         OtpCode::where('phone', $phone)->whereNull('used_at')->update(['used_at' => now()]);
@@ -39,9 +40,19 @@ class OtpService
             'expires_at' => now()->addMinutes($cfg['ttl_minutes']),
         ]);
 
-        $this->sms->send($phone, "Namba yako ya Oppah Ride ni {$code}. Usimpe mtu yeyote. / Your Oppah Ride code is {$code}.");
+        if (! $test) {
+            $this->sms->send($phone, "Namba yako ya Oppah Ride ni {$code}. Usimpe mtu yeyote. / Your Oppah Ride code is {$code}.");
+        }
 
         return $cfg['resend_after_seconds'];
+    }
+
+    /** The fixed testing code (OTP_TEST_CODE), when it is set and has the right number of digits. */
+    public static function testCode(): ?string
+    {
+        $code = (string) config('ride.otp.test_code');
+
+        return preg_match('/^\d{'.config('ride.otp.length').'}$/', $code) ? $code : null;
     }
 
     /** Check a code; throws with a message the app can show when it is wrong. */
