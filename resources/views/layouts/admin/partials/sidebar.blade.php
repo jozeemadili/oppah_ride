@@ -48,6 +48,11 @@
                         </ul>
                     </li>
                     @endif
+                    @if (in_array(Auth::user()->role, ['super_admin', 'operations'], true))
+                    <li>
+                        <a class="nav-link menu-title link-nav {{ request()->routeIs('admin.places.*') ? 'active' : '' }}" href="{{ route('admin.places.index') }}"><i data-feather="map-pin"></i><span>Places</span></a>
+                    </li>
+                    @endif
                     <li class="dropdown">
                         <a class="nav-link menu-title {{ request()->routeIs('admin.pricing.*') ? 'active' : '' }}" href="javascript:void(0)"><i data-feather="dollar-sign"></i><span>Pricing</span></a>
                         <ul class="nav-submenu menu-content" style="display: {{ request()->routeIs('admin.pricing.*') ? 'block' : '' }};">

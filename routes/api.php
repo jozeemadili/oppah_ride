@@ -43,6 +43,7 @@ Route::prefix('v1')->group(function () {
         // Maps (both apps); search is per keystroke, so a higher limit
         Route::get('places/search', [PlacesController::class, 'search'])->middleware('throttle:60,1');
         Route::get('places/reverse', [PlacesController::class, 'reverse'])->middleware('throttle:30,1');
+        Route::get('places/popular', [PlacesController::class, 'popular'])->middleware('throttle:30,1');
 
         // Rider app only
         Route::prefix('rider')->middleware('abilities:rider')->group(function () {

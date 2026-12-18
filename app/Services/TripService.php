@@ -96,6 +96,11 @@ class TripService
             return $trip;
         });
 
+        // Popular places rise to the top of the rider's list.
+        foreach ([$pickup, $dropoff] as $point) {
+            \App\Models\Place::near((float) $point['lat'], (float) $point['lng'], 40)->first()?->increment('uses');
+        }
+
         $this->dispatch->next($trip);
 
         return $trip->fresh();

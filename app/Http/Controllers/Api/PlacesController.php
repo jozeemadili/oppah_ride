@@ -3,7 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Place;
 use App\Models\SavedPlace;
+use App\Models\Zone;
+use App\Services\Geo;
 use App\Services\Maps\Maps;
 use App\Services\Maps\MapsException;
 use Illuminate\Http\Request;
@@ -22,15 +25,26 @@ class PlacesController extends Controller
             'lng' => ['nullable', 'numeric', 'between:-180,180'],
         ]);
 
+        $lat = isset($data['lat']) ? (float) $data['lat'] : null;
+        $lng = isset($data['lng']) ? (float) $data['lng'] : null;
+        $locale = $request->user()?->locale;
+
+        // Oppah's own places first: they know local names the public map does not.
+        $ours = Place::search($data['q'], $lat, $lng)->map(fn (Place $p) => $p->toResult($locale));
         try {
-            $results = $this->maps->search($data['q'], isset($data['lat']) ? (float) $data['lat'] : null, isset($data['lng']) ? (float) $data['lng'] : null);
+            $map = collect($this->maps->search($data['q'], $lat, $lng));
         } catch (MapsException $e) {
             Log::warning($e->getMessage());
-
-            return response()->json(['message' => 'Search is not available now. Try again. / Utafutaji haupatikani sasa. Jaribu tena.'], 503);
+            if ($ours->isEmpty()) {
+                return response()->json(['message' => 'Search is not available now. Try again. / Utafutaji haupatikani sasa. Jaribu tena.'], 503);
+            }
+            $map = collect();
         }
+        // Drop map results that are the same spot as one of ours.
+        $map = $map->reject(fn ($m) => $ours->contains(fn ($o) => Geo::distance($o['lat'], $o['lng'], $m['lat'], $m['lng']) < 80))
+            ->map(fn ($m) => $m + ['source' => 'map']);
 
-        return ['data' => $results];
+        return ['data' => $ours->concat($map)->take(10)->values()];
     }
 
     public function reverse(Request $request)
@@ -40,6 +54,11 @@ class PlacesController extends Controller
             'lng' => ['required', 'numeric', 'between:-180,180'],
         ]);
 
+        // A pin dropped on (or next to) one of our places gets its name.
+        $ours = Place::near((float) $data['lat'], (float) $data['lng'], 60)->first();
+        if ($ours) {
+            return ['data' => ['lat' => (float) $data['lat'], 'lng' => (float) $data['lng']] + $ours->toResult($request->user()?->locale)];
+        }
         try {
             $place = $this->maps->reverse((float) $data['lat'], (float) $data['lng']);
         } catch (MapsException $e) {
@@ -54,6 +73,24 @@ class PlacesController extends Controller
             'lat' => (float) $data['lat'],
             'lng' => (float) $data['lng'],
         ]];
+    }
+
+    /** Popular places in the rider's city, shown before anything is typed. */
+    public function popular(Request $request)
+    {
+        $data = $request->validate([
+            'lat' => ['required', 'numeric', 'between:-90,90'],
+            'lng' => ['required', 'numeric', 'between:-180,180'],
+        ]);
+        $zone = Zone::at((float) $data['lat'], (float) $data['lng']);
+        if (! $zone) {
+            return ['data' => []];
+        }
+        $locale = $request->user()?->locale;
+
+        return ['data' => Place::active()->with('zone')->where('zone_id', $zone->id)
+            ->orderByDesc('uses')->orderBy('name')->limit(12)->get()
+            ->map(fn (Place $p) => $p->toResult($locale))];
     }
 
     public function saved(Request $request)

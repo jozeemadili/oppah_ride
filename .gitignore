@@ -25,3 +25,5 @@ Thumbs.db
 
 # Flutter app lives in its own repo
 /mobile
+/public/.user.ini
+/public/php.ini

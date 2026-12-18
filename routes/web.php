@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\AuthController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\DriversController;
 use App\Http\Controllers\Admin\FinanceController;
+use App\Http\Controllers\Admin\PlacesController;
 use App\Http\Controllers\Admin\PricingController;
 use App\Http\Controllers\Admin\ReportsController;
 use App\Http\Controllers\Admin\TripsController;
@@ -50,6 +51,16 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'admin'])->group(fun
             Route::get('revenue', 'revenue')->name('revenue');
             Route::get('drivers', 'drivers')->name('drivers');
         });
+    });
+
+    Route::controller(PlacesController::class)->middleware('admin.role:super_admin,operations')->prefix('places')->name('places.')->group(function () {
+        Route::get('/', 'index')->name('index');
+        Route::get('new', 'create')->name('create');
+        Route::post('/', 'store')->name('store');
+        Route::post('import', 'import')->name('import');
+        Route::get('{place}/edit', 'edit')->name('edit');
+        Route::post('{place}', 'update')->name('update');
+        Route::delete('{place}', 'destroy')->name('destroy');
     });
 
     Route::controller(PricingController::class)->middleware('admin.role:super_admin,operations')->prefix('pricing')->name('pricing.')->group(function () {
