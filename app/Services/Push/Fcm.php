@@ -15,6 +15,8 @@ class Fcm
 {
     const SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
     const ANDROID_CHANNEL = 'oppah_ride_alerts'; // same id as the app's lib/core/push.dart
+    const OFFER_CHANNEL = 'oppah_trip_offers';   // driver app: rings and vibrates (Push.offerChannelId)
+    const OFFER_TAG = 'trip_offer';              // the app's own ring replaces this one
 
     // send() answers
     const SENT = 'sent';
@@ -50,6 +52,17 @@ class Fcm
             return self::FAILED;
         }
 
+        $offer = ($data['type'] ?? null) === 'offer';
+        $android = array_filter([
+            'channel_id' => $offer ? self::OFFER_CHANNEL : self::ANDROID_CHANNEL,
+            'sound' => 'default',
+            'default_vibrate_timings' => $offer ? null : true,
+            'vibrate_timings' => $offer ? ['0s', '0.9s', '0.4s', '0.9s', '0.4s', '0.9s'] : null,
+            'notification_priority' => $offer ? 'PRIORITY_MAX' : 'PRIORITY_HIGH',
+            'visibility' => 'PUBLIC',
+            'tag' => $offer ? self::OFFER_TAG : null,
+        ], fn ($v) => $v !== null);
+
         try {
             $res = Http::withToken($this->accessToken())
                 ->timeout(10)
@@ -61,16 +74,12 @@ class Fcm
                         // "Oppah Ride" alerts is a high-importance channel made by the
                         // app, so the message pops over the screen (like WhatsApp).
                         // Older app versions without it fall back to the default.
-                        'android' => [
+                        'android' => array_filter([
                             'priority' => 'high',
-                            'notification' => [
-                                'channel_id' => self::ANDROID_CHANNEL,
-                                'sound' => 'default',
-                                'default_vibrate_timings' => true,
-                                'notification_priority' => 'PRIORITY_HIGH',
-                                'visibility' => 'PUBLIC',
-                            ],
-                        ],
+                            // a request is only worth showing while it can still be accepted
+                            'ttl' => $offer ? config('ride.dispatch.offer_seconds').'s' : null,
+                            'notification' => $android,
+                        ]),
                     ],
                 ]);
         } catch (\Throwable $e) {
