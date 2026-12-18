@@ -44,6 +44,8 @@ Route::prefix('v1')->group(function () {
         Route::get('places/search', [PlacesController::class, 'search'])->middleware('throttle:60,1');
         Route::get('places/reverse', [PlacesController::class, 'reverse'])->middleware('throttle:30,1');
         Route::get('places/popular', [PlacesController::class, 'popular'])->middleware('throttle:30,1');
+        Route::post('places/suggest', [\App\Http\Controllers\Api\PlaceSuggestionsController::class, 'store'])->middleware('throttle:6,1');
+        Route::get('places/suggestions', [\App\Http\Controllers\Api\PlaceSuggestionsController::class, 'mine']);
 
         // Rider app only
         Route::prefix('rider')->middleware('abilities:rider')->group(function () {

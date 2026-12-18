@@ -123,4 +123,66 @@ class PlacesTest extends TestCase
         ])->assertOk();
         $this->assertSame(1, $place->fresh()->uses);
     }
+
+    public function test_riders_suggest_a_place_and_staff_add_it(): void
+    {
+        $sent = $this->withToken($this->rider)->postJson('/api/v1/places/suggest', [
+            'name' => 'Kanisa la Mtakatifu Yosefu', 'category' => 'worship', 'note' => 'Lango kuu', 'lat' => -9.3301, 'lng' => 34.7712, 'accuracy_m' => 7.6,
+        ])->assertOk()->assertJsonPath('data.status', 'pending');
+        $this->withToken($this->rider)->postJson('/api/v1/places/suggest', ['name' => 'Ulaya', 'category' => 'other', 'lat' => 51.5, 'lng' => -0.1])->assertUnprocessable();
+        $this->withToken($this->rider)->postJson('/api/v1/places/suggest', ['name' => 'X', 'category' => 'nope', 'lat' => -9.33, 'lng' => 34.77])->assertJsonValidationErrors(['name', 'category']);
+
+        $s = \App\Models\PlaceSuggestion::sole();
+        $this->assertSame('Njombe', $s->zone->name);
+        $this->assertSame('rider', $s->app);
+        $this->assertSame(8, $s->accuracy_m);
+        // not public until staff check it
+        Http::fake(['nominatim.openstreetmap.org/*' => Http::response([])]);
+        $this->withToken($this->rider)->getJson('/api/v1/places/search?q=yosefu&lat=-9.33&lng=34.77')->assertJsonCount(0, 'data');
+
+        $this->actingAs($this->admin)->get(route('admin.places.suggestions'))->assertOk()->assertSee('Kanisa la Mtakatifu Yosefu')->assertSee('Waiting (1)');
+        $this->actingAs($this->admin)->get(route('admin.places.create', ['suggestion' => $s->id]))->assertOk()->assertSee('Kanisa la Mtakatifu Yosefu')->assertSee('name="suggestion_id"', false);
+        $this->actingAs($this->admin)->post(route('admin.places.store'), [
+            'name' => 'Kanisa Katoliki Mt. Yosefu', 'category' => 'worship', 'lat' => -9.33012, 'lng' => 34.77118, 'active' => 1, 'suggestion_id' => $s->id,
+        ])->assertRedirect(route('admin.places.suggestions'));
+
+        $this->assertSame('approved', $s->fresh()->status);
+        $this->assertSame(Place::sole()->id, $s->fresh()->place_id);
+        $this->withToken($this->rider)->getJson('/api/v1/places/search?q=yosefu&lat=-9.33&lng=34.77')->assertJsonPath('data.0.source', 'oppah');
+        $this->withToken($this->rider)->getJson('/api/v1/places/suggestions')->assertJsonPath('data.0.status', 'approved');
+    }
+
+    public function test_staff_turn_down_a_suggestion_and_drivers_can_suggest(): void
+    {
+        $d = User::create(['name' => 'Juma', 'phone' => '255712000111']);
+        $token = $d->createToken('t', ['driver'])->plainTextToken;
+        $this->withToken($token)->postJson('/api/v1/places/suggest', ['name' => 'Kwa Mama Ntilie', 'category' => 'food', 'lat' => -9.34, 'lng' => 34.77])->assertOk();
+        $s = \App\Models\PlaceSuggestion::sole();
+        $this->assertSame('driver', $s->app);
+
+        $this->actingAs($this->admin)->post(route('admin.places.suggestions.reject', $s), ['review_note' => 'Duplicate'])->assertRedirect();
+        $this->assertSame('rejected', $s->fresh()->status);
+        $this->assertSame(0, Place::count());
+        $this->withToken($token)->getJson('/api/v1/places/suggestions')->assertJsonPath('data.0.review_note', 'Duplicate');
+    }
+
+    public function test_a_stuck_search_does_not_block_a_new_request(): void
+    {
+        Http::fake(['router.project-osrm.org/*' => Http::response(['code' => 'Ok', 'routes' => [['distance' => 3000, 'duration' => 400, 'geometry' => ['coordinates' => [[34.7705, -9.3365], [34.76, -9.32]]]]]])]);
+        $trip = ['pickup' => ['lat' => -9.3365, 'lng' => 34.7705, 'address' => 'Stand'], 'dropoff' => ['lat' => -9.3200, 'lng' => 34.7600, 'address' => 'Hospital'], 'vehicle_category_id' => 1];
+        $first = $this->withToken($this->rider)->postJson('/api/v1/rider/trips', $trip)->assertOk()->json('data.id');
+        // straight away: still looking, so a second request is refused
+        $this->withToken($this->rider)->postJson('/api/v1/rider/trips', $trip)->assertUnprocessable();
+
+        // the app timed out and the rider tries again minutes later: the old search ends, the new one starts
+        $this->travel(3)->minutes();
+        $second = $this->withToken($this->rider)->postJson('/api/v1/rider/trips', $trip)->assertOk()->json('data.id');
+        $this->assertNotSame($first, $second);
+        $this->assertSame('no_driver_found', \App\Models\Trip::find($first)->status);
+
+        // the per-minute job does the same with nobody asking
+        $this->travel(3)->minutes();
+        $this->artisan('trips:tick')->assertOk();
+        $this->assertSame('no_driver_found', \App\Models\Trip::find($second)->status);
+    }
 }

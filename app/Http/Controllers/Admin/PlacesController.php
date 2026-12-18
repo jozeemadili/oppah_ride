@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Place;
+use App\Models\PlaceSuggestion;
 use App\Models\Zone;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -33,7 +34,7 @@ class PlacesController extends Controller
         return view('admin.places.index', [
             'places' => (clone $query)->orderByDesc('uses')->orderBy('name')->paginate(50)->withQueryString(),
             'pins' => (clone $query)->limit(1000)->get(['id', 'name', 'lat', 'lng', 'active']),
-            'zones' => $zones, 'zoneId' => $zoneId, 'search' => $search, 'category' => $category,
+            'zones' => $zones, 'zoneId' => $zoneId, 'search' => $search, 'category' => $category, 'suggested' => PlaceSuggestion::where('status', 'pending')->count(),
             'centre' => $zone ? [(float) $zone->center_lat, (float) $zone->center_lng] : [-6.7924, 39.2083],
         ]);
     }
@@ -46,8 +47,13 @@ class PlacesController extends Controller
             $place->lat = (float) $request->query('lat');
             $place->lng = (float) $request->query('lng');
         }
+        // Approving a suggestion from the apps: start from what was sent.
+        $suggestion = PlaceSuggestion::where('status', 'pending')->find($request->integer('suggestion'));
+        if ($suggestion) {
+            $place->fill(['name' => $suggestion->name, 'category' => $suggestion->category, 'description' => $suggestion->note, 'lat' => $suggestion->lat, 'lng' => $suggestion->lng]);
+        }
 
-        return $this->form($place, $zone);
+        return $this->form($place, $zone, $suggestion);
     }
 
     public function edit(Place $place)
@@ -55,10 +61,11 @@ class PlacesController extends Controller
         return $this->form($place, $place->zone);
     }
 
-    private function form(Place $place, ?Zone $zone)
+    private function form(Place $place, ?Zone $zone, ?PlaceSuggestion $suggestion = null)
     {
         return view('admin.places.form', [
             'place' => $place,
+            'suggestion' => $suggestion,
             'centre' => $place->lat ? [$place->lat, $place->lng] : ($zone ? [(float) $zone->center_lat, (float) $zone->center_lng] : [-6.7924, 39.2083]),
             'others' => Place::active()->whereKeyNot($place->id ?? 0)->get(['name', 'lat', 'lng']),
         ]);
@@ -67,6 +74,12 @@ class PlacesController extends Controller
     public function store(Request $request)
     {
         $place = Place::create($this->data($request) + ['created_by' => $request->user()->id]);
+        $suggestion = PlaceSuggestion::where('status', 'pending')->find($request->integer('suggestion_id'));
+        if ($suggestion) {
+            $suggestion->update(['status' => 'approved', 'place_id' => $place->id, 'reviewed_by' => $request->user()->id, 'reviewed_at' => now()]);
+
+            return redirect()->route('admin.places.suggestions')->with('success', "{$place->name} added from {$suggestion->user?->name}'s suggestion.");
+        }
 
         return redirect()->route('admin.places.index', ['zone' => $place->zone_id])->with('success', "{$place->name} added.".($place->zone_id ? '' : ' It is outside every city, so riders will not be able to start trips there yet.'));
     }
@@ -83,6 +96,30 @@ class PlacesController extends Controller
         $place->delete();
 
         return redirect()->route('admin.places.index', ['zone' => $place->zone_id])->with('success', "{$place->name} deleted.");
+    }
+
+    /** Places sent from the apps by riders and drivers, waiting to be checked. */
+    public function suggestions(Request $request)
+    {
+        $status = in_array($request->query('status'), ['approved', 'rejected'], true) ? $request->query('status') : 'pending';
+        $items = PlaceSuggestion::with(['user', 'zone', 'place', 'reviewer'])->where('status', $status)->latest('id')->paginate(30)->withQueryString();
+        // Possible duplicates: our places already near each one.
+        $near = $items->getCollection()->mapWithKeys(fn ($s) => [$s->id => Place::near($s->lat, $s->lng, 150)->take(2)]);
+
+        return view('admin.places.suggestions', [
+            'items' => $items, 'status' => $status, 'near' => $near,
+            'pending' => PlaceSuggestion::where('status', 'pending')->count(),
+        ]);
+    }
+
+    public function reject(Request $request, PlaceSuggestion $suggestion)
+    {
+        $data = $request->validate(['review_note' => ['nullable', 'string', 'max:255']]);
+        if ($suggestion->status === 'pending') {
+            $suggestion->update(['status' => 'rejected', 'review_note' => $data['review_note'] ?? null, 'reviewed_by' => $request->user()->id, 'reviewed_at' => now()]);
+        }
+
+        return back()->with('success', "{$suggestion->name} turned down.");
     }
 
     /** Spreadsheet with columns: name, lat, lng, category, aliases, description (first row = headings). */

@@ -58,6 +58,8 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'admin'])->group(fun
         Route::get('new', 'create')->name('create');
         Route::post('/', 'store')->name('store');
         Route::post('import', 'import')->name('import');
+        Route::get('suggestions', 'suggestions')->name('suggestions');
+        Route::post('suggestions/{suggestion}/reject', 'reject')->name('suggestions.reject');
         Route::get('{place}/edit', 'edit')->name('edit');
         Route::post('{place}', 'update')->name('update');
         Route::delete('{place}', 'destroy')->name('destroy');

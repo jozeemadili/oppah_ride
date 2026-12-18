@@ -14,7 +14,10 @@
             <h5>Places riders can search</h5>
             <p class="text-muted mb-0">Stands, markets, offices... that the public map does not know. They come first in the apps' search, and a pin dropped on one shows its name.</p>
           </div>
-          <a class="btn btn-primary" href="{{ route('admin.places.create', ['zone' => $zoneId]) }}"><i data-feather="plus"></i> Add a place</a>
+          <div class="d-flex gap-2">
+            <a class="btn btn-outline-primary" href="{{ route('admin.places.suggestions') }}"><i data-feather="inbox"></i> Suggestions @if ($suggested)<span class="badge bg-danger ms-1">{{ $suggested }}</span>@endif</a>
+            <a class="btn btn-primary" href="{{ route('admin.places.create', ['zone' => $zoneId]) }}"><i data-feather="plus"></i> Add a place</a>
+          </div>
         </div>
         <div class="card-body">
           <form method="get" class="row g-2 mb-3">

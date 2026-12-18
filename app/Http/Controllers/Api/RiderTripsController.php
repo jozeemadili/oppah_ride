@@ -14,8 +14,15 @@ class RiderTripsController extends Controller
 {
     public function __construct(private TripService $trips) {}
 
-    public function store(Request $request)
+    public function store(Request $request, DispatchService $dispatch)
     {
+        // A trip still "searching" from before (e.g. the app timed out) is brought up to
+        // date first, so a stale one ends as "no driver found" instead of blocking this one.
+        $open = Trip::where('rider_id', $request->user()->id)->where('status', Trip::SEARCHING)->get();
+        foreach ($open as $old) {
+            $dispatch->tick($old);
+        }
+
         $point = fn ($name) => [
             "{$name}.lat" => ['required', 'numeric', 'between:-90,90'],
             "{$name}.lng" => ['required', 'numeric', 'between:-180,180'],

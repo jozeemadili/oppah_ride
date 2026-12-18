@@ -8,6 +8,10 @@
   @include('admin.partials.flash')
   <form method="post" action="{{ $place->exists ? route('admin.places.update', $place) : route('admin.places.store') }}">
     @csrf
+    @if ($suggestion)
+      <input type="hidden" name="suggestion_id" value="{{ $suggestion->id }}">
+      <div class="alert alert-light-primary">Suggested by <b>{{ $suggestion->user?->name ?? 'someone' }}</b> ({{ $suggestion->app }}) from where they stood{{ $suggestion->accuracy_m ? ", GPS within about {$suggestion->accuracy_m} m" : '' }}. Check the pin and the name, then add it.</div>
+    @endif
     <div class="row">
       <div class="col-xl-7">
         <div class="card">
