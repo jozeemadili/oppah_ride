@@ -22,5 +22,16 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        //
+        // A rate limit was hit: a plain message in both languages (the apps show one).
+        $exceptions->render(function (\Illuminate\Http\Exceptions\ThrottleRequestsException $e, $request) {
+            if (! $request->expectsJson()) {
+                return null;
+            }
+            $wait = max(1, (int) ($e->getHeaders()['Retry-After'] ?? 60));
+
+            return response()->json([
+                'message' => "Too many tries. Please wait {$wait} seconds and try again. / Umejaribu mara nyingi. Tafadhali subiri sekunde {$wait} kisha ujaribu tena.",
+                'retry_after' => $wait,
+            ], 429, $e->getHeaders());
+        });
     })->create();

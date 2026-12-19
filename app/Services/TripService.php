@@ -50,7 +50,17 @@ class TripService
      */
     public function request(User $rider, array $pickup, array $dropoff, int $categoryId, string $payment = 'cash', array $stops = []): Trip
     {
-        if (Trip::where('rider_id', $rider->id)->active()->exists()) {
+        $going = Trip::where('rider_id', $rider->id)->active()->latest('id')->first();
+        if ($going) {
+            // The same request again (double tap, or the app timed out and retried):
+            // answer with the trip already looking for a driver instead of an error.
+            $same = $going->status === Trip::SEARCHING
+                && $going->vehicle_category_id === $categoryId
+                && Geo::distance((float) $going->pickup_lat, (float) $going->pickup_lng, $pickup['lat'], $pickup['lng']) < 100
+                && Geo::distance((float) $going->dropoff_lat, (float) $going->dropoff_lng, $dropoff['lat'], $dropoff['lng']) < 100;
+            if ($same) {
+                return $going;
+            }
             throw ValidationException::withMessages(['trip' => 'You already have a trip going on. / Tayari una safari inayoendelea.']);
         }
         if (count($stops) > self::MAX_STOPS) {
@@ -66,6 +76,12 @@ class TripService
         $rule = $category ? $zone->fareRules()->where('vehicle_category_id', $category->id)->where('active', true)->first() : null;
         if (! $rule) {
             throw ValidationException::withMessages(['vehicle_category_id' => 'This ride type is not available here. / Aina hii ya usafiri haipatikani hapa.']);
+        }
+
+        // Nobody free nearby: say so now rather than search for two minutes.
+        $radius = max(config('ride.dispatch.search_radius_km'));
+        if (app(DriverLocator::class)->nearby($pickup['lat'], $pickup['lng'], $category->id, $radius)->isEmpty()) {
+            throw ValidationException::withMessages(['driver' => 'No driver is free near you right now. Please try again in a few minutes. / Hakuna dereva aliyepatikana karibu yako kwa sasa. Tafadhali jaribu tena baada ya dakika chache.']);
         }
 
         $route = $this->route([$pickup, ...$stops, $dropoff]);

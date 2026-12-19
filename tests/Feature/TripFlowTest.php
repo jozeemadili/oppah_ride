@@ -171,13 +171,17 @@ class TripFlowTest extends TestCase
         $other = User::create(['name' => 'B', 'phone' => '255712000999']);
         $other->riderProfile()->create();
         $this->riderToken = $other->createToken('t', ['rider'])->plainTextToken;
-        $this->request()->assertOk()->assertJson(['data' => ['status' => 'searching']]);
+        // nobody free: told at once, no trip is made
+        $this->request()->assertStatus(422)->assertJsonValidationErrors('driver')
+            ->assertJsonPath('errors.driver.0', fn ($m) => str_contains($m, 'Hakuna dereva aliyepatikana'));
+        $this->assertSame(0, Trip::where('rider_id', $other->id)->count());
         $this->assertSame(0, TripOffer::count());
     }
 
     public function test_no_driver_found_after_the_wait(): void
     {
-        $trip = $this->request()->json('data');
+        $this->driver(); // online, but never answers
+        $trip = $this->request()->assertOk()->json('data');
         $this->travel(3)->minutes();
         $this->withToken($this->riderToken)->getJson("/api/v1/rider/trips/{$trip['id']}")->assertOk()->assertJson(['data' => ['status' => 'no_driver_found']]);
     }
@@ -218,10 +222,19 @@ class TripFlowTest extends TestCase
 
     public function test_rules(): void
     {
-        $this->request()->assertOk();
-        $this->request()->assertStatus(422)->assertJsonValidationErrors('trip'); // one at a time
+        $this->driver('boda', 1, '255754000077');
+        $first = $this->request()->assertOk()->json('data.id');
+        // the same request again (double tap, retry after a timeout): the same trip, no error
+        $this->assertSame($first, $this->request()->assertOk()->json('data.id'));
+        $this->assertSame(1, Trip::count());
+        // a different trip while one is going on: refused
+        $this->withToken($this->riderToken)->postJson('/api/v1/rider/trips', [
+            'pickup' => ['lat' => -6.8163, 'lng' => 39.2803, 'address' => 'Posta'],
+            'dropoff' => ['lat' => -6.80, 'lng' => 39.27, 'address' => 'Kariakoo'],
+            'vehicle_category_id' => VehicleCategory::where('code', 'boda')->value('id'),
+        ])->assertStatus(422)->assertJsonValidationErrors('trip');
 
-        [$driver, $token] = $this->driver();
+        [$driver, $token] = $this->driver('boda', 1, '255754000078');
         $driver->driverProfile->update(['status' => 'suspended']);
         $this->withToken($token)->getJson('/api/v1/driver/state')->assertForbidden();
 
@@ -246,5 +259,21 @@ class TripFlowTest extends TestCase
     public function test_realtime_settings(): void
     {
         $this->withToken($this->riderToken)->getJson('/api/v1/realtime')->assertOk()->assertJsonStructure(['key', 'host', 'port', 'scheme', 'auth_path']);
+    }
+
+    public function test_each_limit_has_its_own_count(): void
+    {
+        $this->driver();
+        // a rider moving the map and typing a lot first
+        for ($i = 0; $i < 12; $i++) {
+            $this->withToken($this->riderToken)->getJson('/api/v1/rider/drivers-nearby?lat=-6.81&lng=39.28')->assertOk();
+        }
+        $this->request()->assertOk(); // not blocked by the map calls
+
+        for ($i = 0; $i < 30; $i++) {
+            $this->withToken($this->riderToken)->getJson('/api/v1/rider/drivers-nearby?lat=-6.81&lng=39.28');
+        }
+        $this->withToken($this->riderToken)->getJson('/api/v1/rider/drivers-nearby?lat=-6.81&lng=39.28')
+            ->assertStatus(429)->assertJsonPath('message', fn ($m) => str_contains($m, 'Umejaribu mara nyingi'));
     }
 }

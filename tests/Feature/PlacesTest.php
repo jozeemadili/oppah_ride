@@ -32,6 +32,16 @@ class PlacesTest extends TestCase
         $this->rider = $u->createToken('t', ['rider'])->plainTextToken;
     }
 
+    /** An approved boda driver online in Njombe town. */
+    private function njombeDriver(): \App\Models\DriverProfile
+    {
+        $user = User::create(['name' => 'Njombe Boda', 'phone' => '255754111222', 'role' => 'driver']);
+        $profile = $user->driverProfile()->create(['status' => 'approved', 'is_online' => true, 'last_lat' => -9.3370, 'last_lng' => 34.7700, 'last_seen_at' => now()]);
+        $profile->vehicles()->create(['vehicle_category_id' => 1, 'plate_no' => 'MC1222', 'make' => 'TVS', 'colour' => 'Red', 'status' => 'approved', 'is_current' => true]);
+
+        return $profile;
+    }
+
     private function stand(): Place
     {
         $this->actingAs($this->admin)->post(route('admin.places.store'), [
@@ -116,6 +126,7 @@ class PlacesTest extends TestCase
         ]]])]);
         \Illuminate\Support\Facades\Queue::fake();
         \Illuminate\Support\Facades\Event::fake();
+        $this->njombeDriver();
         $this->withToken($this->rider)->postJson('/api/v1/rider/trips', [
             'pickup' => ['lat' => -9.33652, 'lng' => 34.77052, 'address' => 'Stendi Kuu Njombe'],
             'dropoff' => ['lat' => -9.3201, 'lng' => 34.7552, 'address' => 'Kibena'],
@@ -170,12 +181,14 @@ class PlacesTest extends TestCase
     {
         Http::fake(['router.project-osrm.org/*' => Http::response(['code' => 'Ok', 'routes' => [['distance' => 3000, 'duration' => 400, 'geometry' => ['coordinates' => [[34.7705, -9.3365], [34.76, -9.32]]]]]])]);
         $trip = ['pickup' => ['lat' => -9.3365, 'lng' => 34.7705, 'address' => 'Stand'], 'dropoff' => ['lat' => -9.3200, 'lng' => 34.7600, 'address' => 'Hospital'], 'vehicle_category_id' => 1];
+        $driver = $this->njombeDriver(); // online, but never answers
         $first = $this->withToken($this->rider)->postJson('/api/v1/rider/trips', $trip)->assertOk()->json('data.id');
-        // straight away: still looking, so a second request is refused
-        $this->withToken($this->rider)->postJson('/api/v1/rider/trips', $trip)->assertUnprocessable();
+        // straight away: still looking, so the same request gets the same trip back
+        $this->assertSame($first, $this->withToken($this->rider)->postJson('/api/v1/rider/trips', $trip)->assertOk()->json('data.id'));
 
         // the app timed out and the rider tries again minutes later: the old search ends, the new one starts
         $this->travel(3)->minutes();
+        $driver->update(['last_seen_at' => now()]);
         $second = $this->withToken($this->rider)->postJson('/api/v1/rider/trips', $trip)->assertOk()->json('data.id');
         $this->assertNotSame($first, $second);
         $this->assertSame('no_driver_found', \App\Models\Trip::find($first)->status);

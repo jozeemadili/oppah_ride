@@ -112,7 +112,12 @@ class CashFinanceTest extends TestCase
         $other->riderProfile()->create();
         $this->riderToken = $other->createToken('t', ['rider'])->plainTextToken;
 
-        $this->request();
+        // the only driver owes too much: the rider is told at once that nobody is free
+        $this->withToken($this->riderToken)->postJson('/api/v1/rider/trips', [
+            'pickup' => ['lat' => -6.8163, 'lng' => 39.2803, 'address' => 'Posta'],
+            'dropoff' => ['lat' => -6.7728, 'lng' => 39.2207, 'address' => 'Mlimani City'],
+            'vehicle_category_id' => 1,
+        ])->assertStatus(422)->assertJsonValidationErrors('driver');
         $this->assertSame(0, TripOffer::count());
         $this->withToken($this->driverToken)->getJson('/api/v1/driver/state')->assertJsonPath('debt.blocked', true);
         $this->driver->driverProfile->update(['is_online' => false]);
